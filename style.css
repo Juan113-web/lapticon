@@ -1,0 +1,168 @@
+:root {
+  --bg: #eef1f6;
+  --surface: #ffffff;
+  --ink: #16203a;
+  --muted: #5b6785;
+  --line: #d5dbe8;
+  --accent: #2447d6;
+  --accent-dark: #1a35a8;
+  --tape: #f2b705;
+  --ok: #0f7b4f;
+  --error: #b3261e;
+  --radius: 8px;
+}
+
+* { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--ink);
+  font-family: "Segoe UI", system-ui, -apple-system, Roboto, Arial, sans-serif;
+  line-height: 1.5;
+}
+
+/* Encabezado con cinta de embalaje */
+.top {
+  background: var(--ink);
+  color: #fff;
+  padding: 1.75rem 1.25rem 1.5rem;
+  border-bottom: 6px solid var(--tape);
+}
+.top h1 {
+  margin: 0 auto;
+  max-width: 760px;
+  font-size: 1.75rem;
+  letter-spacing: -0.01em;
+}
+.tagline {
+  margin: 0.25rem auto 0;
+  max-width: 760px;
+  color: #b9c3de;
+}
+
+main {
+  max-width: 760px;
+  margin: 0 auto;
+  padding: 1.5rem 1.25rem 3rem;
+}
+
+.panel {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  padding: 1.25rem;
+  margin-bottom: 1.25rem;
+}
+.panel h2 {
+  margin: 0 0 1rem;
+  font-size: 1.2rem;
+}
+
+.welcome {
+  margin: 0 0 1rem;
+  font-weight: 600;
+}
+
+label {
+  display: block;
+  margin: 0.85rem 0 0.25rem;
+  font-size: 0.9rem;
+  font-weight: 600;
+}
+
+input, select {
+  width: 100%;
+  padding: 0.6rem 0.7rem;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  font: inherit;
+  color: inherit;
+  background: #fff;
+}
+
+input:focus-visible, select:focus-visible, button:focus-visible {
+  outline: 3px solid rgba(36, 71, 214, 0.35);
+  outline-offset: 1px;
+  border-color: var(--accent);
+}
+
+.row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0 1rem;
+}
+
+button {
+  font: inherit;
+  cursor: pointer;
+}
+
+form > button[type="submit"] {
+  margin-top: 1.25rem;
+  padding: 0.65rem 1.25rem;
+  background: var(--accent);
+  color: #fff;
+  border: 0;
+  border-radius: 6px;
+  font-weight: 600;
+}
+form > button[type="submit"]:hover { background: var(--accent-dark); }
+button:disabled { opacity: 0.55; cursor: not-allowed; }
+
+/* Mensajes de estado */
+.status { margin: 0.75rem 0 0; min-height: 1.4em; font-size: 0.95rem; }
+.status:empty { margin: 0; min-height: 0; }
+.status.ok { color: var(--ok); }
+.status.error { color: var(--error); }
+.status.loading { color: var(--muted); }
+
+/* Tabla */
+.table-wrap { overflow-x: auto; }
+table { width: 100%; border-collapse: collapse; }
+th, td {
+  padding: 0.6rem 0.5rem;
+  text-align: left;
+  border-bottom: 1px solid var(--line);
+  white-space: nowrap;
+}
+th { font-size: 0.85rem; color: var(--muted); font-weight: 600; }
+
+.obs-cell {
+  white-space: normal;
+  min-width: 140px;
+  max-width: 260px;
+}
+
+.badge {
+  display: inline-block;
+  padding: 0.15rem 0.55rem;
+  border-radius: 999px;
+  font-size: 0.85rem;
+  background: #e4e9f5;
+  color: var(--ink);
+}
+.badge-disponible { background: #dff3e8; color: var(--ok); }
+.badge-cancelada { background: #f8e0de; color: var(--error); }
+.badge-vencida { background: #eceff4; color: var(--muted); }
+
+.btn-cancelar {
+  padding: 0.3rem 0.8rem;
+  background: #fff;
+  color: var(--error);
+  border: 1px solid var(--error);
+  border-radius: 6px;
+}
+.btn-cancelar:hover:not(:disabled) { background: #fbeceb; }
+
+@media (max-width: 520px) {
+  .row { grid-template-columns: 1fr; }
+  .top h1 { font-size: 1.4rem; }
+}
+
+/* Modo demo y cierre de sesión */
+.welcome-row { display: flex; justify-content: space-between; align-items: center; gap: 1rem; margin-bottom: 1rem; }
+.welcome-row .welcome { margin: 0; }
+.btn-ghost { background: transparent; border: 1px solid var(--accent); color: var(--accent); border-radius: 6px; padding: 0.5rem 1rem; font-weight: 600; }
+.btn-ghost:hover { background: #e8edfc; }
+#demo-btn { margin-top: 0.75rem; width: 100%; }
