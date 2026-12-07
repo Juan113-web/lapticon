@@ -3,96 +3,123 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <meta name="description" content="Portal para registrar y seguir encomiendas entre ciudades." />
+  <title>Lapticon · Portal de encomiendas</title>
+  <meta name="description" content="Registra, filtra y sigue tus encomiendas entre ciudades." />
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='90'%3E%F0%9F%93%A6%3C/text%3E%3C/svg%3E" />
-  <title>Portal de Encomiendas Lapticon</title>
   <link rel="stylesheet" href="style.css" />
 </head>
 <body>
   <header class="top">
-    <h1>Portal de Encomiendas Lapticon</h1>
-    <p class="tagline">Envía y sigue tus encomiendas entre ciudades.</p>
+    <div class="wrap bar">
+      <a class="brand" href="./"><span class="logo" aria-hidden="true">📦</span><span>Lapticon</span></a>
+      <div class="bar-right">
+        <span id="user-chip" class="chip" hidden></span>
+        <button id="theme-btn" class="icon-btn" type="button" aria-label="Cambiar tema claro/oscuro">🌓</button>
+        <button id="logout-btn" class="btn ghost" type="button" hidden>Cerrar sesión</button>
+      </div>
+    </div>
   </header>
 
-  <main>
-    <!-- Bloque 1: Login -->
-    <section id="login-section" class="panel">
-      <h2>Iniciar sesión</h2>
-      <form id="login-form" novalidate>
-        <label for="login-email">Correo</label>
-        <input type="email" id="login-email" placeholder="correo@ejemplo.com" required />
-
-        <label for="login-password">Contraseña</label>
-        <input type="password" id="login-password" placeholder="Tu contraseña" required />
-
-        <button type="submit" id="login-btn">Ingresar</button>
-      </form>
-      <p id="login-status" class="status" role="status" aria-live="polite"></p>
-      <button type="button" id="demo-btn" class="btn-ghost">Probar en modo demo (sin cuenta)</button>
+  <main class="wrap">
+    <!-- Inicio de sesión -->
+    <section id="login-section" class="login">
+      <div class="hero">
+        <h1>Envía y sigue tus encomiendas entre ciudades</h1>
+        <p>Registra un envío en segundos, filtra tus encomiendas por estado y consulta su avance paso a paso.</p>
+        <ul class="ticks">
+          <li>Origen y destino entre Colombia, Ecuador y Perú</li>
+          <li>Valores en USD o COP con totales automáticos</li>
+          <li>Exporta tus envíos a CSV</li>
+        </ul>
+      </div>
+      <div class="card">
+        <h2>Iniciar sesión</h2>
+        <form id="login-form" novalidate>
+          <label for="login-email">Correo</label>
+          <input type="email" id="login-email" placeholder="correo@ejemplo.com" autocomplete="username" required />
+          <label for="login-password">Contraseña</label>
+          <input type="password" id="login-password" placeholder="Tu contraseña" autocomplete="current-password" required />
+          <button type="submit" id="login-btn" class="btn primary block">Ingresar</button>
+        </form>
+        <p id="login-status" class="status" role="status" aria-live="polite"></p>
+        <div class="or"><span>o</span></div>
+        <button type="button" id="demo-btn" class="btn ghost block">Probar modo demo (sin cuenta)</button>
+      </div>
     </section>
 
-    <!-- El resto de la app queda oculto hasta iniciar sesión -->
+    <!-- Aplicación -->
     <section id="app-section" hidden>
-      <div class="welcome-row">
-        <p id="welcome-message" class="welcome"></p>
-        <button type="button" id="logout-btn" class="btn-ghost">Cerrar sesión</button>
+      <div class="page-head">
+        <div>
+          <h1 class="page-title">Mis encomiendas</h1>
+          <p id="welcome-message" class="muted"></p>
+        </div>
+        <button id="refresh-btn" class="btn ghost" type="button">↻ Actualizar</button>
       </div>
 
-      <!-- Bloques 2 y 3: Ciudades + Crear encomienda -->
-      <div class="panel">
-        <h2>Registrar encomienda</h2>
-        <p id="ciudades-status" class="status" role="status" aria-live="polite"></p>
-
-        <form id="encomienda-form" novalidate>
-          <div class="row">
-            <div>
-              <label for="origen-select">Ciudad de origen</label>
-              <select id="origen-select"></select>
-            </div>
-            <div>
-              <label for="destino-select">Ciudad de destino</label>
-              <select id="destino-select"></select>
-            </div>
-          </div>
-
-          <div class="row">
-            <div>
-              <label for="valor-input">Valor</label>
-              <input type="text" id="valor-input" inputmode="decimal" placeholder="Ej: 20" required />
-            </div>
-            <div>
-              <label for="moneda-select">Moneda</label>
-              <select id="moneda-select">
-                <option value="USD">USD</option>
-                <option value="COP">COP</option>
-              </select>
-            </div>
-          </div>
-
-          <label for="observaciones-input">Observaciones</label>
-          <input type="text" id="observaciones-input" placeholder="Ej: Caja pequeña" />
-
-          <button type="submit" id="encomienda-btn">Crear encomienda</button>
-        </form>
-        <p id="encomienda-status" class="status" role="status" aria-live="polite"></p>
+      <div class="stats" id="stats">
+        <div class="stat"><span class="stat-n" id="st-total">0</span><span class="stat-l">Total</span></div>
+        <div class="stat"><span class="stat-n" id="st-disp">0</span><span class="stat-l">Disponibles</span></div>
+        <div class="stat"><span class="stat-n" id="st-curso">0</span><span class="stat-l">En curso</span></div>
+        <div class="stat"><span class="stat-n" id="st-ok">0</span><span class="stat-l">Completadas</span></div>
       </div>
+      <p class="muted totals">Valor en envíos activos: <strong id="st-valor">—</strong></p>
 
-      <!-- Bloque 4: Listar mis encomiendas -->
-      <div class="panel">
-        <h2>Mis encomiendas</h2>
-        <p id="lista-status" class="status" role="status" aria-live="polite"></p>
-        <div class="table-wrap">
-          <table id="encomiendas-table">
-            <thead>
-              <tr><th>Origen</th><th>Destino</th><th>Observaciones</th><th>Estado</th><th>Valor</th><th></th></tr>
-            </thead>
-            <tbody id="encomiendas-body"></tbody>
-          </table>
+      <div class="layout">
+        <aside class="card">
+          <h2>Nueva encomienda</h2>
+          <form id="encomienda-form" novalidate>
+            <label for="origen-select">Ciudad de origen</label>
+            <select id="origen-select"></select>
+            <button id="swap-btn" class="swap" type="button" aria-label="Intercambiar origen y destino">⇅ Intercambiar</button>
+            <label for="destino-select">Ciudad de destino</label>
+            <select id="destino-select"></select>
+            <div class="row">
+              <div>
+                <label for="valor-input">Valor</label>
+                <input type="text" id="valor-input" inputmode="decimal" placeholder="Ej: 20" />
+              </div>
+              <div>
+                <label for="moneda-select">Moneda</label>
+                <select id="moneda-select"><option value="USD">USD</option><option value="COP">COP</option></select>
+              </div>
+            </div>
+            <label for="observaciones-input">Observaciones</label>
+            <input type="text" id="observaciones-input" maxlength="120" placeholder="Ej: Caja pequeña, frágil" />
+            <button type="submit" id="encomienda-btn" class="btn primary block">Crear encomienda</button>
+          </form>
+          <p id="encomienda-status" class="status" role="status" aria-live="polite"></p>
+        </aside>
+
+        <div class="card">
+          <div class="toolbar">
+            <input type="search" id="buscar" placeholder="Buscar por ciudad u observación…" aria-label="Buscar" />
+            <select id="orden" aria-label="Ordenar">
+              <option value="recientes">Orden original</option>
+              <option value="valor">Mayor valor</option>
+              <option value="destino">Destino A–Z</option>
+            </select>
+            <button id="export-btn" class="btn ghost" type="button">⬇ CSV</button>
+          </div>
+          <div class="filters" id="filtros" role="group" aria-label="Filtrar por estado"></div>
+          <p id="lista-status" class="status" role="status" aria-live="polite"></p>
+          <div id="lista" class="lista"></div>
         </div>
       </div>
     </section>
   </main>
 
+  <dialog id="detalle" aria-labelledby="det-titulo">
+    <div class="dlg-head"><h2 id="det-titulo"></h2><button id="det-cerrar" class="icon-btn" type="button" aria-label="Cerrar">✕</button></div>
+    <p id="det-meta" class="muted"></p>
+    <ol class="timeline" id="det-timeline"></ol>
+    <p id="det-aviso" class="status"></p>
+    <div class="dlg-actions" id="det-acciones"></div>
+  </dialog>
+
+  <div id="toasts" class="toasts" aria-live="polite"></div>
+
+  <footer class="wrap foot">Lapticon · proyecto de portafolio de Juan Gutierrez</footer>
   <script src="demo.js"></script>
   <script src="script.js"></script>
 </body>

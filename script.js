@@ -1,391 +1,322 @@
+"use strict";
 const BASE_URL = "https://lapticon-backend.onrender.com";
-const FIREBASE_API_KEY = "AIzaSyAuh64b_I2OtC7KYuubCVx9plEe2pojp2M";
+const FIREBASE_API_KEY = "AIzaSyAuh64b_I2OtC7KYuubCVx9plEe2pojp2M"; // clave pública de Firebase (no es secreta)
 
-// La API no acepta "cancelada". Los estados válidos son:
-// disponible, tomada, vencida, entregada, recibida.
-// Para "cancelar" usamos "vencida", el estado que cierra la encomienda.
+// La API solo acepta: disponible, tomada, vencida, entregada, recibida. "Cancelar" usa "vencida".
 const ESTADO_CANCELAR = "vencida";
-const ESTADOS_CERRADOS = ["vencida", "entregada", "recibida"];
+const CERRADOS = ["vencida", "entregada", "recibida"];
+const FLUJO = ["disponible", "tomada", "entregada", "recibida"];
+const ETIQUETA = { disponible: "Disponible", tomada: "En curso", entregada: "Entregada", recibida: "Recibida", vencida: "Cancelada" };
+const FILTROS = {
+  todas: { txt: "Todas", fn: () => true },
+  disponible: { txt: "Disponibles", fn: (e) => e.estado === "disponible" },
+  curso: { txt: "En curso", fn: (e) => e.estado === "tomada" },
+  completadas: { txt: "Completadas", fn: (e) => ["entregada", "recibida"].includes(e.estado) },
+  canceladas: { txt: "Canceladas", fn: (e) => e.estado === "vencida" },
+};
 
-let idToken = null;
-let uid = null;
-
-// ---------- Utilidades ----------
-
+const S = { token: null, email: "", demo: false, lista: [], ciudades: [], filtro: "todas", q: "", orden: "recientes", detalleId: null, cargando: false };
 const $ = (id) => document.getElementById(id);
 
-// Muestra un mensaje en un <p class="status"> con un tipo: "ok", "error" o "loading"
-function setStatus(el, texto, tipo = "") {
-  el.textContent = texto;
-  el.className = "status" + (tipo ? " " + tipo : "");
+// ---------- Utilidades ----------
+function el(tag, cls, texto) {
+  const n = document.createElement(tag);
+  if (cls) n.className = cls;
+  if (texto !== undefined) n.textContent = texto;
+  return n;
 }
-
-// Saca un mensaje de error legible de la respuesta de la API
+function toast(msg, tipo = "") {
+  const t = el("div", "toast " + tipo, msg);
+  $("toasts").appendChild(t);
+  setTimeout(() => t.remove(), 4200);
+}
+function setStatus(node, texto, tipo = "") {
+  node.textContent = texto;
+  node.className = "status" + (tipo ? " " + tipo : "");
+}
+async function leerJSON(res) { try { return await res.json(); } catch { return null; } }
 function mensajeError(data, porDefecto) {
   if (!data) return porDefecto;
   if (typeof data === "string") return data;
-  if (data.error) {
-    return typeof data.error === "string" ? data.error : data.error.message || porDefecto;
-  }
+  if (data.error) return typeof data.error === "string" ? data.error : data.error.message || porDefecto;
   return data.message || porDefecto;
 }
-
-// Lee el JSON sin romperse si la respuesta viene vacía
-async function leerJSON(res) {
-  try {
-    return await res.json();
-  } catch {
-    return null;
-  }
+function fmt(valor, moneda) {
+  const n = Number(valor);
+  const t = Number.isNaN(n) ? String(valor ?? "") : n.toLocaleString("es-CO");
+  return `${t} ${moneda || ""}`.trim();
 }
-
-// Convierte la respuesta de ciudades a una lista de { nombre, pais }
 function normalizarCiudades(data) {
   const lista = Array.isArray(data) ? data : data?.ciudades || [];
   return lista
-    .map((c) => {
-      if (typeof c === "string") return { nombre: c, pais: "" };
-      return {
-        nombre: c.nombre || c.ciudad || c.name || "",
-        pais: c.pais || c.country || "",
-      };
-    })
+    .map((c) => (typeof c === "string" ? { nombre: c, pais: "" } : { nombre: c.nombre || c.ciudad || c.name || "", pais: c.pais || c.country || "" }))
     .filter((c) => c.nombre);
 }
-
-function llenarSelect(select, ciudades) {
+function llenarSelect(select, ciudades, valorPrevio) {
   select.innerHTML = "";
-  const placeholder = document.createElement("option");
-  placeholder.value = "";
-  placeholder.textContent = "Selecciona una ciudad";
-  select.appendChild(placeholder);
-
-  // Si las ciudades traen país, las agrupamos por país
-  const hayPais = ciudades.some((c) => c.pais);
-  if (!hayPais) {
-    ciudades.forEach((c) => select.appendChild(crearOpcion(c.nombre)));
-    return;
-  }
-
+  const ph = el("option", "", "Selecciona una ciudad");
+  ph.value = "";
+  select.appendChild(ph);
   const grupos = {};
-  ciudades.forEach((c) => {
-    const clave = c.pais || "Otros";
-    (grupos[clave] = grupos[clave] || []).push(c);
+  ciudades.forEach((c) => (grupos[c.pais || "Otros"] = grupos[c.pais || "Otros"] || []).push(c));
+  Object.keys(grupos).sort().forEach((pais) => {
+    const g = document.createElement("optgroup");
+    g.label = pais;
+    grupos[pais].forEach((c) => { const o = el("option", "", c.nombre); o.value = c.nombre; g.appendChild(o); });
+    select.appendChild(g);
   });
-  Object.keys(grupos)
-    .sort()
-    .forEach((pais) => {
-      const group = document.createElement("optgroup");
-      group.label = pais;
-      grupos[pais].forEach((c) => group.appendChild(crearOpcion(c.nombre)));
-      select.appendChild(group);
+  if (valorPrevio) select.value = valorPrevio;
+}
+
+// Llamada autenticada a la API (con tiempo máximo y errores legibles)
+async function api(path, { method = "GET", body } = {}) {
+  const ctl = new AbortController();
+  const timer = setTimeout(() => ctl.abort(), 45000);
+  try {
+    const res = await fetch(BASE_URL + path, {
+      method, signal: ctl.signal,
+      headers: { ...(body ? { "Content-Type": "application/json" } : {}), Authorization: `Bearer ${S.token}` },
+      body: body ? JSON.stringify(body) : undefined,
     });
+    const data = await leerJSON(res);
+    if (res.status === 401 && !S.demo) { salir("Tu sesión expiró. Inicia sesión de nuevo."); throw new Error("Sesión expirada"); }
+    if (!res.ok) throw new Error(mensajeError(data, `Error del servidor (${res.status})`));
+    return data;
+  } catch (e) {
+    if (e.name === "AbortError") throw new Error("El servidor tardó demasiado en responder. Intenta de nuevo.");
+    if (e instanceof TypeError) throw new Error("No hay conexión con el servidor.");
+    throw e;
+  } finally { clearTimeout(timer); }
 }
 
-function crearOpcion(nombre) {
-  const opt = document.createElement("option");
-  opt.value = nombre;
-  opt.textContent = nombre;
-  return opt;
-}
+// ---------- Tema ----------
+function aplicarTema(t) { document.documentElement.dataset.theme = t; try { localStorage.setItem("lapticon_tema", t); } catch {} }
+(function () { try { const t = localStorage.getItem("lapticon_tema"); if (t) document.documentElement.dataset.theme = t; } catch {} })();
+$("theme-btn").addEventListener("click", () => {
+  const oscuro = document.documentElement.dataset.theme === "dark" || (!document.documentElement.dataset.theme && matchMedia("(prefers-color-scheme: dark)").matches);
+  aplicarTema(oscuro ? "light" : "dark");
+});
 
-function formatearValor(valor, moneda) {
-  const n = Number(valor);
-  const texto = Number.isNaN(n) ? String(valor ?? "") : n.toLocaleString("es-CO");
-  return `${texto} ${moneda || ""}`.trim();
+// ---------- Sesión ----------
+function guardarSesion(segundos) {
+  try { sessionStorage.setItem("lapticon_s", JSON.stringify({ t: S.token, e: S.email, d: S.demo, x: Date.now() + (segundos - 120) * 1000 })); } catch {}
 }
-
-// ---------- Bloque 1: Login ----------
+function entrar() {
+  $("login-section").hidden = true;
+  $("app-section").hidden = false;
+  $("logout-btn").hidden = false;
+  $("user-chip").hidden = false;
+  $("user-chip").textContent = S.demo ? "Modo demo" : S.email;
+  $("welcome-message").textContent = S.demo ? "Modo demo: los datos se guardan solo en tu navegador." : `Bienvenido, ${S.email}`;
+  cargarCiudades();
+  cargarEncomiendas();
+}
+function salir(aviso) {
+  S.token = null; S.email = ""; S.lista = []; S.demo = false; LAPTICON_DEMO.active = false;
+  try { sessionStorage.removeItem("lapticon_s"); } catch {}
+  $("app-section").hidden = true; $("login-section").hidden = false;
+  $("logout-btn").hidden = true; $("user-chip").hidden = true;
+  $("lista").innerHTML = ""; $("login-password").value = "";
+  setStatus($("login-status"), "");
+  if ($("detalle").open) $("detalle").close();
+  if (aviso) toast(aviso, "error");
+}
+function restaurarSesion() {
+  try {
+    const s = JSON.parse(sessionStorage.getItem("lapticon_s"));
+    if (s && s.x > Date.now()) { S.token = s.t; S.email = s.e; S.demo = !!s.d; LAPTICON_DEMO.active = S.demo; entrar(); return; }
+  } catch {}
+  try { sessionStorage.removeItem("lapticon_s"); } catch {}
+}
 
 $("login-form").addEventListener("submit", async (e) => {
   e.preventDefault();
-  const email = $("login-email").value.trim();
-  const password = $("login-password").value;
-  const status = $("login-status");
-  const btn = $("login-btn");
-
-  if (!email || !password) {
-    setStatus(status, "Escribe tu correo y tu contraseña.", "error");
-    return;
-  }
-
+  const email = $("login-email").value.trim(), password = $("login-password").value, status = $("login-status"), btn = $("login-btn");
+  if (!email || !password) return setStatus(status, "Escribe tu correo y tu contraseña.", "error");
   btn.disabled = true;
   setStatus(status, "Ingresando...", "loading");
-
   try {
-    const res = await fetch(
-      `https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=${FIREBASE_API_KEY}`,
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email, password, returnSecureToken: true }),
-      }
-    );
+    const res = await fetch(`https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=${FIREBASE_API_KEY}`, {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ email, password, returnSecureToken: true }),
+    });
     const data = await leerJSON(res);
-
     if (!res.ok) {
-      const codigo = data?.error?.message || "";
-      const traducciones = {
-        INVALID_LOGIN_CREDENTIALS: "Correo o contraseña incorrectos.",
-        INVALID_PASSWORD: "Correo o contraseña incorrectos.",
-        EMAIL_NOT_FOUND: "Correo o contraseña incorrectos.",
-        INVALID_EMAIL: "El correo no tiene un formato válido.",
-        USER_DISABLED: "Esta cuenta está deshabilitada.",
-        TOO_MANY_ATTEMPTS_TRY_LATER: "Demasiados intentos. Espera un momento e intenta de nuevo.",
+      const cod = data?.error?.message || "";
+      const tr = {
+        INVALID_LOGIN_CREDENTIALS: "Correo o contraseña incorrectos.", INVALID_PASSWORD: "Correo o contraseña incorrectos.",
+        EMAIL_NOT_FOUND: "Correo o contraseña incorrectos.", INVALID_EMAIL: "El correo no tiene un formato válido.",
+        USER_DISABLED: "Esta cuenta está deshabilitada.", TOO_MANY_ATTEMPTS_TRY_LATER: "Demasiados intentos. Espera un momento e intenta de nuevo.",
       };
-      setStatus(status, traducciones[codigo] || codigo || "No se pudo iniciar sesión.", "error");
-      return;
+      return setStatus(status, tr[cod] || cod || "No se pudo iniciar sesión.", "error");
     }
-
-    idToken = data.idToken;
-    uid = data.localId;
-
-    $("login-section").hidden = true;
-    $("app-section").hidden = false;
-    $("welcome-message").textContent = `Bienvenido, ${data.email || email}`;
-
-    cargarCiudades();
-    cargarEncomiendas();
-  } catch (err) {
+    S.token = data.idToken; S.email = data.email || email; S.demo = false;
+    guardarSesion(Number(data.expiresIn) || 3600);
+    setStatus(status, "");
+    entrar();
+  } catch {
     setStatus(status, "No hay conexión con el servidor. Revisa tu internet e intenta de nuevo.", "error");
-  } finally {
-    btn.disabled = false;
-  }
+  } finally { btn.disabled = false; }
+});
+$("demo-btn").addEventListener("click", () => {
+  LAPTICON_DEMO.active = true; S.token = "demo"; S.email = "demo"; S.demo = true;
+  guardarSesion(3600);
+  entrar();
+});
+$("logout-btn").addEventListener("click", () => salir());
+
+// ---------- Ciudades ----------
+async function cargarCiudades() {
+  const st = $("encomienda-status");
+  setStatus(st, "Cargando ciudades…", "loading");
+  try {
+    const [p, c] = await Promise.all([fetch(`${BASE_URL}/api/ciudades/paises`), fetch(`${BASE_URL}/api/ciudades/ciudades`)]);
+    if (!p.ok || !c.ok) throw new Error();
+    await p.json();
+    S.ciudades = normalizarCiudades(await c.json());
+    if (!S.ciudades.length) return setStatus(st, "No hay ciudades disponibles por ahora.", "error");
+    llenarSelect($("origen-select"), S.ciudades);
+    llenarSelect($("destino-select"), S.ciudades);
+    setStatus(st, "");
+  } catch { setStatus(st, "No se pudieron cargar las ciudades. Pulsa «Actualizar» para reintentar.", "error"); }
+}
+$("swap-btn").addEventListener("click", () => {
+  const o = $("origen-select"), d = $("destino-select"), t = o.value;
+  o.value = d.value; d.value = t;
 });
 
-// ---------- Bloque 2: Catálogo de ciudades ----------
-
-async function cargarCiudades() {
-  const status = $("ciudades-status");
-  setStatus(status, "Cargando ciudades... (el servidor puede tardar unos segundos en despertar)", "loading");
-
-  try {
-    const [paisesRes, ciudadesRes] = await Promise.all([
-      fetch(`${BASE_URL}/api/ciudades/paises`),
-      fetch(`${BASE_URL}/api/ciudades/ciudades`),
-    ]);
-
-    if (!paisesRes.ok || !ciudadesRes.ok) {
-      throw new Error("Respuesta no válida del servidor");
-    }
-
-    // Los países se leen para completar el catálogo; las ciudades llenan los selects
-    await paisesRes.json();
-    const ciudadesData = await ciudadesRes.json();
-    const ciudades = normalizarCiudades(ciudadesData);
-
-    if (ciudades.length === 0) {
-      setStatus(status, "No hay ciudades disponibles por ahora.", "error");
-      return;
-    }
-
-    llenarSelect($("origen-select"), ciudades);
-    llenarSelect($("destino-select"), ciudades);
-    setStatus(status, "");
-  } catch (err) {
-    setStatus(status, "No se pudieron cargar las ciudades. Recarga la página e intenta de nuevo.", "error");
-  }
-}
-
-// ---------- Bloque 3: Crear encomienda ----------
-
+// ---------- Crear encomienda ----------
+function marcar(ids, mal) { ids.forEach((id) => $(id).setAttribute("aria-invalid", mal ? "true" : "false")); }
 $("encomienda-form").addEventListener("submit", async (e) => {
   e.preventDefault();
-  const status = $("encomienda-status");
-  const btn = $("encomienda-btn");
+  const st = $("encomienda-status"), btn = $("encomienda-btn");
+  const origen = $("origen-select").value, destino = $("destino-select").value, moneda = $("moneda-select").value;
+  const valorTxt = $("valor-input").value.trim(), obs = $("observaciones-input").value.trim();
+  marcar(["origen-select", "destino-select", "valor-input", "observaciones-input"], false);
+  const falla = (msg, ids) => { marcar(ids, true); setStatus(st, msg, "error"); $(ids[0]).focus(); };
 
-  const ciudadOrigen = $("origen-select").value;
-  const ciudadDestino = $("destino-select").value;
-  const valorTexto = $("valor-input").value.trim();
-  const moneda = $("moneda-select").value;
-  const observaciones = $("observaciones-input").value.trim();
-
-  // Validación en el cliente: ningún campo vacío
-  if (!ciudadOrigen || !ciudadDestino || !valorTexto || !moneda || !observaciones) {
-    setStatus(status, "Completa todos los campos antes de enviar.", "error");
-    return;
-  }
-  if (ciudadOrigen === ciudadDestino) {
-    setStatus(status, "El origen y el destino deben ser diferentes.", "error");
-    return;
-  }
-  const valor = Number(valorTexto.replace(",", "."));
-  if (Number.isNaN(valor) || valor <= 0) {
-    setStatus(status, "El valor debe ser un número mayor que 0.", "error");
-    return;
-  }
-
-  const body = { ciudadOrigen, ciudadDestino, valor, moneda, observaciones };
+  if (!origen) return falla("Elige la ciudad de origen.", ["origen-select"]);
+  if (!destino) return falla("Elige la ciudad de destino.", ["destino-select"]);
+  if (origen === destino) return falla("El origen y el destino deben ser diferentes.", ["origen-select", "destino-select"]);
+  const valor = Number(valorTxt.replace(",", "."));
+  if (!valorTxt || Number.isNaN(valor) || valor <= 0) return falla("El valor debe ser un número mayor que 0.", ["valor-input"]);
+  if (!obs) return falla("Escribe una observación (por ejemplo: caja pequeña).", ["observaciones-input"]);
 
   btn.disabled = true;
-  setStatus(status, "Creando encomienda...", "loading");
-
+  setStatus(st, "Creando encomienda…", "loading");
   try {
-    const res = await fetch(`${BASE_URL}/api/encomiendas`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${idToken}`,
-      },
-      body: JSON.stringify(body),
-    });
-    const data = await leerJSON(res);
-
-    if (!res.ok) {
-      setStatus(status, mensajeError(data, "No se pudo crear la encomienda."), "error");
-      return;
-    }
-
-    setStatus(status, "Encomienda creada correctamente.", "ok");
-    $("valor-input").value = "";
-    $("observaciones-input").value = "";
+    await api("/api/encomiendas", { method: "POST", body: { ciudadOrigen: origen, ciudadDestino: destino, valor, moneda, observaciones: obs } });
+    setStatus(st, "");
+    toast("Encomienda creada correctamente.", "ok");
+    $("valor-input").value = ""; $("observaciones-input").value = "";
     cargarEncomiendas();
-  } catch (err) {
-    setStatus(status, "No hay conexión con el servidor. Intenta de nuevo.", "error");
-  } finally {
-    btn.disabled = false;
-  }
+  } catch (err) { setStatus(st, err.message, "error"); }
+  finally { btn.disabled = false; }
 });
 
-// ---------- Bloque 4: Listar mis encomiendas ----------
-
+// ---------- Listado ----------
 async function cargarEncomiendas() {
-  const status = $("lista-status");
-  const tbody = $("encomiendas-body");
-  setStatus(status, "Cargando tus encomiendas...", "loading");
-
+  const st = $("lista-status");
+  S.cargando = true;
+  $("lista").replaceChildren(el("div", "sk"), el("div", "sk"), el("div", "sk"));
+  const aviso = setTimeout(() => { if (S.cargando) setStatus(st, "El servidor gratuito puede tardar hasta un minuto en despertar…", "loading"); }, 4000);
   try {
-    const res = await fetch(`${BASE_URL}/api/encomiendas`, {
-      headers: { Authorization: `Bearer ${idToken}` },
-    });
-    const data = await leerJSON(res);
-
-    if (!res.ok) {
-      setStatus(status, mensajeError(data, "No se pudieron cargar tus encomiendas."), "error");
-      return;
-    }
-
-    const lista = Array.isArray(data) ? data : [];
-    tbody.innerHTML = "";
-
-    if (lista.length === 0) {
-      setStatus(status, "Aún no tienes encomiendas. Crea la primera con el formulario de arriba.");
-      return;
-    }
-
-    lista.forEach((enc) => tbody.appendChild(crearFila(enc)));
-    setStatus(status, "");
-  } catch (err) {
-    setStatus(status, "No hay conexión con el servidor. Intenta de nuevo.", "error");
-  }
+    const data = await api("/api/encomiendas");
+    S.lista = Array.isArray(data) ? data : [];
+    setStatus(st, "");
+  } catch (err) { S.lista = []; setStatus(st, err.message, "error"); }
+  finally { S.cargando = false; clearTimeout(aviso); }
+  render();
 }
+function filtradas() {
+  const q = S.q.trim().toLowerCase();
+  let l = S.lista.filter(FILTROS[S.filtro].fn).filter((e) => !q || [e.ciudadOrigen, e.ciudadDestino, e.observaciones].join(" ").toLowerCase().includes(q));
+  if (S.orden === "valor") l = [...l].sort((a, b) => Number(b.valor) - Number(a.valor));
+  if (S.orden === "destino") l = [...l].sort((a, b) => String(a.ciudadDestino).localeCompare(String(b.ciudadDestino), "es"));
+  return l;
+}
+function render() {
+  const L = S.lista, cuenta = (k) => L.filter(FILTROS[k].fn).length;
+  $("st-total").textContent = L.length; $("st-disp").textContent = cuenta("disponible");
+  $("st-curso").textContent = cuenta("curso"); $("st-ok").textContent = cuenta("completadas");
+  const tot = {};
+  L.filter((e) => ["disponible", "tomada"].includes(e.estado)).forEach((e) => { const m = e.moneda || "?"; tot[m] = (tot[m] || 0) + Number(e.valor || 0); });
+  $("st-valor").textContent = Object.entries(tot).map(([m, v]) => fmt(v, m)).join(" · ") || "—";
 
-function crearFila(enc) {
-  const tr = document.createElement("tr");
-  tr.dataset.id = enc._id;
-
-  const celdas = [
-    enc.ciudadOrigen,
-    enc.ciudadDestino,
-    enc.observaciones || "—",
-    null, // estado (badge)
-    formatearValor(enc.valor, enc.moneda),
-  ];
-
-  celdas.forEach((texto, i) => {
-    const td = document.createElement("td");
-    if (i === 2) {
-      td.className = "obs-cell";
-      td.textContent = texto;
-    } else if (i === 3) {
-      td.className = "estado-cell";
-      td.appendChild(crearBadge(enc.estado));
-    } else {
-      td.textContent = texto ?? "";
-    }
-    tr.appendChild(td);
+  const fb = $("filtros"); fb.innerHTML = "";
+  Object.entries(FILTROS).forEach(([k, f]) => {
+    const b = el("button", "fchip", `${f.txt} (${cuenta(k)})`);
+    b.type = "button"; b.dataset.f = k; b.setAttribute("aria-pressed", String(S.filtro === k)); fb.appendChild(b);
   });
 
-  const tdAccion = document.createElement("td");
-  const btn = document.createElement("button");
-  btn.type = "button";
-  btn.className = "btn-cancelar";
-  btn.textContent = "Cancelar";
-  btn.disabled = ESTADOS_CERRADOS.includes(enc.estado);
-  btn.addEventListener("click", () => cancelarEncomienda(enc._id));
-  tdAccion.appendChild(btn);
-  tr.appendChild(tdAccion);
-
-  return tr;
+  const cont = $("lista"); cont.innerHTML = "";
+  if (S.cargando) return;
+  const l = filtradas();
+  if (!l.length) {
+    cont.appendChild(el("div", "empty", L.length ? "Ninguna encomienda coincide con el filtro." : "Aún no tienes encomiendas. Crea la primera con el formulario."));
+    return;
+  }
+  l.forEach((enc) => {
+    const row = el("article", "enc");
+    const ruta = el("div", "enc-ruta"); ruta.append(enc.ciudadOrigen + " ", el("span", "", "→"), " " + enc.ciudadDestino);
+    const side = el("div", "enc-side");
+    const badge = el("span", "badge badge-" + (enc.estado || "x"), ETIQUETA[enc.estado] || enc.estado || "—");
+    const btn = el("button", "btn ghost", "Ver detalle"); btn.type = "button"; btn.addEventListener("click", () => abrirDetalle(enc._id));
+    side.append(el("div", "enc-valor", fmt(enc.valor, enc.moneda)), badge, btn);
+    row.append(ruta, el("div", "enc-obs", enc.observaciones || "—"), side);
+    cont.appendChild(row);
+  });
 }
+$("filtros").addEventListener("click", (e) => { const b = e.target.closest("[data-f]"); if (b) { S.filtro = b.dataset.f; render(); } });
+$("buscar").addEventListener("input", (e) => { S.q = e.target.value; render(); });
+$("orden").addEventListener("change", (e) => { S.orden = e.target.value; render(); });
+$("refresh-btn").addEventListener("click", () => { if (!S.ciudades.length) cargarCiudades(); cargarEncomiendas(); });
 
-function crearBadge(estado) {
-  const span = document.createElement("span");
-  span.className = "badge badge-" + (estado || "desconocido");
-  span.textContent = estado || "desconocido";
-  return span;
-}
+// ---------- Exportar CSV ----------
+$("export-btn").addEventListener("click", () => {
+  const l = filtradas();
+  if (!l.length) return toast("No hay encomiendas para exportar.", "error");
+  const esc = (v) => '"' + String(v ?? "").replace(/"/g, '""') + '"';
+  const csv = ["Origen,Destino,Observaciones,Estado,Valor,Moneda", ...l.map((e) => [e.ciudadOrigen, e.ciudadDestino, e.observaciones, ETIQUETA[e.estado] || e.estado, e.valor, e.moneda].map(esc).join(","))].join("\r\n");
+  const a = el("a"); a.href = URL.createObjectURL(new Blob(["\ufeff" + csv], { type: "text/csv;charset=utf-8" })); a.download = "encomiendas.csv"; a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+});
 
-// ---------- Bloque 5 (reto): cambiar estado ----------
-
-async function cancelarEncomienda(encomiendaId) {
-  const status = $("lista-status");
-  const fila = document.querySelector(`tr[data-id="${encomiendaId}"]`);
-  const btn = fila?.querySelector(".btn-cancelar");
-
-  if (btn) btn.disabled = true;
-  setStatus(status, "Cancelando encomienda...", "loading");
-
-  try {
-    const res = await fetch(`${BASE_URL}/api/encomiendas/${encomiendaId}/estado`, {
-      method: "PUT",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${idToken}`,
-      },
-      body: JSON.stringify({ estado: ESTADO_CANCELAR }),
+// ---------- Detalle, línea de tiempo y cambio de estado ----------
+function abrirDetalle(id) { S.detalleId = id; pintarDetalle(); if (!$("detalle").open) $("detalle").showModal(); }
+function pintarDetalle() {
+  const enc = S.lista.find((e) => e._id === S.detalleId);
+  if (!enc) return;
+  $("det-titulo").textContent = `${enc.ciudadOrigen} → ${enc.ciudadDestino}`;
+  $("det-meta").textContent = `${fmt(enc.valor, enc.moneda)} · ${enc.observaciones || "Sin observaciones"}`;
+  const tl = $("det-timeline"); tl.innerHTML = ""; tl.className = "timeline" + (enc.estado === "vencida" ? " cancelada" : "");
+  const idx = FLUJO.indexOf(enc.estado);
+  FLUJO.forEach((s, i) => tl.appendChild(el("li", i < idx ? "done" : i === idx ? "current" : "", ETIQUETA[s])));
+  setStatus($("det-aviso"), enc.estado === "vencida" ? "Esta encomienda fue cancelada." : "");
+  const acc = $("det-acciones"); acc.innerHTML = "";
+  if (S.demo && idx >= 0 && idx < FLUJO.length - 1) {
+    const b = el("button", "btn primary", "Avanzar a «" + ETIQUETA[FLUJO[idx + 1]] + "» (demo)"); b.type = "button";
+    b.addEventListener("click", () => cambiarEstado(enc._id, FLUJO[idx + 1])); acc.appendChild(b);
+  }
+  if (!CERRADOS.includes(enc.estado)) {
+    const c = el("button", "btn ghost", "Cancelar encomienda"); c.type = "button"; let confirmar = false;
+    c.addEventListener("click", () => {
+      if (!confirmar) { confirmar = true; c.textContent = "¿Seguro? Pulsa de nuevo para cancelar"; c.className = "btn danger"; return; }
+      cambiarEstado(enc._id, ESTADO_CANCELAR);
     });
-    const data = await leerJSON(res);
-
-    if (!res.ok) {
-      if (btn) btn.disabled = false;
-      setStatus(status, mensajeError(data, "No se pudo cancelar la encomienda."), "error");
-      return;
-    }
-
-    // Actualiza solo la fila, sin recargar la página
-    if (fila) {
-      const celdaEstado = fila.querySelector(".estado-cell");
-      celdaEstado.innerHTML = "";
-      celdaEstado.appendChild(crearBadge(ESTADO_CANCELAR));
-    }
-    setStatus(status, "Encomienda cancelada.", "ok");
-  } catch (err) {
-    if (btn) btn.disabled = false;
-    setStatus(status, "No hay conexión con el servidor. Intenta de nuevo.", "error");
+    acc.appendChild(c);
   }
 }
+async function cambiarEstado(id, estado) {
+  $("det-acciones").querySelectorAll("button").forEach((b) => (b.disabled = true));
+  try {
+    await api(`/api/encomiendas/${id}/estado`, { method: "PUT", body: { estado } });
+    const enc = S.lista.find((e) => e._id === id); if (enc) enc.estado = estado;
+    toast(estado === ESTADO_CANCELAR ? "Encomienda cancelada." : `Estado actualizado: ${ETIQUETA[estado]}.`, "ok");
+    render(); pintarDetalle();
+  } catch (err) { toast(err.message, "error"); pintarDetalle(); }
+}
+$("det-cerrar").addEventListener("click", () => $("detalle").close());
+$("detalle").addEventListener("click", (e) => { if (e.target === $("detalle")) $("detalle").close(); });
 
-// ---------- Modo demo y cierre de sesión ----------
-
-$("demo-btn").addEventListener("click", () => {
-  LAPTICON_DEMO.active = true;
-  idToken = "demo";
-  uid = "demo";
-  $("login-section").hidden = true;
-  $("app-section").hidden = false;
-  $("welcome-message").textContent = "Modo demo: los datos se guardan solo en tu navegador.";
-  cargarCiudades();
-  cargarEncomiendas();
-});
-
-$("logout-btn").addEventListener("click", () => {
-  idToken = null;
-  uid = null;
-  LAPTICON_DEMO.active = false;
-  $("app-section").hidden = true;
-  $("login-section").hidden = false;
-  $("encomiendas-body").innerHTML = "";
-  $("login-password").value = "";
-  setStatus($("login-status"), "");
-});
+restaurarSesion();

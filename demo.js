@@ -10,7 +10,10 @@
     try { const l = JSON.parse(localStorage.getItem(K)); if (Array.isArray(l)) return l; } catch (e) {}
     const seed = [
       { _id: "d1", ciudadOrigen: "Bogotá", ciudadDestino: "Medellín", valor: 20, moneda: "USD", observaciones: "Caja pequeña", estado: "disponible" },
-      { _id: "d2", ciudadOrigen: "Cali", ciudadDestino: "Quito", valor: 150000, moneda: "COP", observaciones: "Documentos", estado: "tomada" }
+      { _id: "d2", ciudadOrigen: "Cali", ciudadDestino: "Quito", valor: 150000, moneda: "COP", observaciones: "Documentos", estado: "tomada" },
+      { _id: "d3", ciudadOrigen: "Lima", ciudadDestino: "Bogotá", valor: 45, moneda: "USD", observaciones: "Paquete frágil", estado: "entregada" },
+      { _id: "d4", ciudadOrigen: "Guayaquil", ciudadDestino: "Cali", valor: 80000, moneda: "COP", observaciones: "Ropa", estado: "recibida" },
+      { _id: "d5", ciudadOrigen: "Barranquilla", ciudadDestino: "Lima", valor: 30, moneda: "USD", observaciones: "Regalo de cumpleaños", estado: "vencida" }
     ];
     save(seed); return seed;
   }
