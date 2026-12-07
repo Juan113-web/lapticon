@@ -6,6 +6,9 @@
   <title>Lapticon · Portal de encomiendas</title>
   <meta name="description" content="Registra, filtra y sigue tus encomiendas entre ciudades." />
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='90'%3E%F0%9F%93%A6%3C/text%3E%3C/svg%3E" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,400..800&display=swap" />
   <link rel="stylesheet" href="style.css" />
 </head>
 <body>
@@ -57,16 +60,16 @@
         <button id="refresh-btn" class="btn ghost" type="button">↻ Actualizar</button>
       </div>
 
-      <div class="stats" id="stats">
-        <div class="stat"><span class="stat-n" id="st-total">0</span><span class="stat-l">Total</span></div>
-        <div class="stat"><span class="stat-n" id="st-disp">0</span><span class="stat-l">Disponibles</span></div>
-        <div class="stat"><span class="stat-n" id="st-curso">0</span><span class="stat-l">En curso</span></div>
-        <div class="stat"><span class="stat-n" id="st-ok">0</span><span class="stat-l">Completadas</span></div>
-      </div>
+      <div class="strip" id="filtros" role="group" aria-label="Filtrar encomiendas por estado"></div>
       <p class="muted totals">Valor en envíos activos: <strong id="st-valor">—</strong></p>
 
+      <div id="offline" class="offline" hidden>
+        <p><strong>No pudimos conectar con el servidor.</strong> Puede estar apagado o despertando. Reintenta en un minuto o usa el modo demo para probar la app.</p>
+        <button id="offline-demo" class="btn primary" type="button">Usar modo demo</button>
+      </div>
+
       <div class="layout">
-        <aside class="card">
+        <aside class="card form-card">
           <h2>Nueva encomienda</h2>
           <form id="encomienda-form" novalidate>
             <label for="origen-select">Ciudad de origen</label>
@@ -91,9 +94,9 @@
           <p id="encomienda-status" class="status" role="status" aria-live="polite"></p>
         </aside>
 
-        <div class="card">
+        <div class="card list-card">
           <div class="toolbar">
-            <input type="search" id="buscar" placeholder="Buscar por ciudad u observación…" aria-label="Buscar" />
+            <input type="search" id="buscar" placeholder="Buscar ciudad u observación…" aria-label="Buscar" />
             <select id="orden" aria-label="Ordenar">
               <option value="recientes">Orden original</option>
               <option value="valor">Mayor valor</option>
@@ -101,7 +104,6 @@
             </select>
             <button id="export-btn" class="btn ghost" type="button">⬇ CSV</button>
           </div>
-          <div class="filters" id="filtros" role="group" aria-label="Filtrar por estado"></div>
           <p id="lista-status" class="status" role="status" aria-live="polite"></p>
           <div id="lista" class="lista"></div>
         </div>

@@ -7,6 +7,8 @@ const ESTADO_CANCELAR = "vencida";
 const CERRADOS = ["vencida", "entregada", "recibida"];
 const FLUJO = ["disponible", "tomada", "entregada", "recibida"];
 const ETIQUETA = { disponible: "Disponible", tomada: "En curso", entregada: "Entregada", recibida: "Recibida", vencida: "Cancelada" };
+// Ciudades de respaldo: se usan si el servidor no responde, para que los selects nunca queden vacíos.
+const CIUDADES_RESPALDO = [["Bogotá","Colombia"],["Medellín","Colombia"],["Cali","Colombia"],["Barranquilla","Colombia"],["Quito","Ecuador"],["Guayaquil","Ecuador"],["Lima","Perú"]].map(([nombre, pais]) => ({ nombre, pais }));
 const FILTROS = {
   todas: { txt: "Todas", fn: () => true },
   disponible: { txt: "Disponibles", fn: (e) => e.estado === "disponible" },
@@ -108,6 +110,7 @@ function entrar() {
   $("user-chip").hidden = false;
   $("user-chip").textContent = S.demo ? "Modo demo" : S.email;
   $("welcome-message").textContent = S.demo ? "Modo demo: los datos se guardan solo en tu navegador." : `Bienvenido, ${S.email}`;
+  $("offline").hidden = true;
   cargarCiudades();
   cargarEncomiendas();
 }
@@ -164,22 +167,32 @@ $("demo-btn").addEventListener("click", () => {
   entrar();
 });
 $("logout-btn").addEventListener("click", () => salir());
+$("offline-demo").addEventListener("click", () => { salir(); $("demo-btn").click(); });
 
 // ---------- Ciudades ----------
 async function cargarCiudades() {
   const st = $("encomienda-status");
   setStatus(st, "Cargando ciudades…", "loading");
+  let ciudades = [];
   try {
-    const [p, c] = await Promise.all([fetch(`${BASE_URL}/api/ciudades/paises`), fetch(`${BASE_URL}/api/ciudades/ciudades`)]);
-    if (!p.ok || !c.ok) throw new Error();
-    await p.json();
-    S.ciudades = normalizarCiudades(await c.json());
-    if (!S.ciudades.length) return setStatus(st, "No hay ciudades disponibles por ahora.", "error");
-    llenarSelect($("origen-select"), S.ciudades);
-    llenarSelect($("destino-select"), S.ciudades);
+    const ctl = new AbortController(), timer = setTimeout(() => ctl.abort(), 20000);
+    const res = await fetch(`${BASE_URL}/api/ciudades/ciudades`, { signal: ctl.signal }).finally(() => clearTimeout(timer));
+    if (!res.ok) throw new Error();
+    ciudades = normalizarCiudades(await res.json());
+  } catch {}
+  if (ciudades.length) {
     setStatus(st, "");
-  } catch { setStatus(st, "No se pudieron cargar las ciudades. Pulsa «Actualizar» para reintentar.", "error"); }
+  } else {
+    ciudades = CIUDADES_RESPALDO;
+    if (!S.demo) setStatus(st, "Sin conexión con el servidor: se muestran ciudades de ejemplo.", "loading");
+    else setStatus(st, "");
+  }
+  S.ciudades = ciudades;
+  llenarSelect($("origen-select"), ciudades, $("origen-select").value);
+  llenarSelect($("destino-select"), ciudades, $("destino-select").value);
+  if (!S.cargando) render();
 }
+function paisDe(nombre) { return (S.ciudades.find((c) => c.nombre === nombre) || {}).pais || ""; }
 $("swap-btn").addEventListener("click", () => {
   const o = $("origen-select"), d = $("destino-select"), t = o.value;
   o.value = d.value; d.value = t;
@@ -218,13 +231,19 @@ $("encomienda-form").addEventListener("submit", async (e) => {
 async function cargarEncomiendas() {
   const st = $("lista-status");
   S.cargando = true;
-  $("lista").replaceChildren(el("div", "sk"), el("div", "sk"), el("div", "sk"));
+  render();
   const aviso = setTimeout(() => { if (S.cargando) setStatus(st, "El servidor gratuito puede tardar hasta un minuto en despertar…", "loading"); }, 4000);
   try {
     const data = await api("/api/encomiendas");
     S.lista = Array.isArray(data) ? data : [];
+    $("offline").hidden = true;
     setStatus(st, "");
-  } catch (err) { S.lista = []; setStatus(st, err.message, "error"); }
+  } catch (err) {
+    S.lista = [];
+    const sinServidor = !S.demo && /conexión|tardó/.test(err.message);
+    $("offline").hidden = !sinServidor;
+    setStatus(st, sinServidor ? "" : err.message, "error");
+  }
   finally { S.cargando = false; clearTimeout(aviso); }
   render();
 }
@@ -235,42 +254,48 @@ function filtradas() {
   if (S.orden === "destino") l = [...l].sort((a, b) => String(a.ciudadDestino).localeCompare(String(b.ciudadDestino), "es"));
   return l;
 }
+function guia(id) { return "LP-" + String(id || "").replace(/[^a-z0-9]/gi, "").slice(-6).toUpperCase().padStart(6, "0"); }
 function render() {
   const L = S.lista, cuenta = (k) => L.filter(FILTROS[k].fn).length;
-  $("st-total").textContent = L.length; $("st-disp").textContent = cuenta("disponible");
-  $("st-curso").textContent = cuenta("curso"); $("st-ok").textContent = cuenta("completadas");
   const tot = {};
   L.filter((e) => ["disponible", "tomada"].includes(e.estado)).forEach((e) => { const m = e.moneda || "?"; tot[m] = (tot[m] || 0) + Number(e.valor || 0); });
-  $("st-valor").textContent = Object.entries(tot).map(([m, v]) => fmt(v, m)).join(" · ") || "—";
+  $("st-valor").textContent = Object.entries(tot).map(([m, v]) => fmt(v, m)).join(" y ") || "—";
 
   const fb = $("filtros"); fb.innerHTML = "";
   Object.entries(FILTROS).forEach(([k, f]) => {
-    const b = el("button", "fchip", `${f.txt} (${cuenta(k)})`);
-    b.type = "button"; b.dataset.f = k; b.setAttribute("aria-pressed", String(S.filtro === k)); fb.appendChild(b);
+    const b = el("button", "seg seg-" + k); b.type = "button"; b.dataset.f = k;
+    b.setAttribute("aria-pressed", String(S.filtro === k));
+    b.append(el("span", "seg-n", S.cargando ? "–" : String(cuenta(k))), el("span", "seg-l", f.txt));
+    fb.appendChild(b);
   });
 
   const cont = $("lista"); cont.innerHTML = "";
-  if (S.cargando) return;
+  if (S.cargando) { cont.append(el("div", "sk"), el("div", "sk"), el("div", "sk")); return; }
   const l = filtradas();
   if (!l.length) {
-    cont.appendChild(el("div", "empty", L.length ? "Ninguna encomienda coincide con el filtro." : "Aún no tienes encomiendas. Crea la primera con el formulario."));
+    cont.appendChild(el("div", "empty", L.length ? "Ninguna encomienda coincide con la búsqueda o el filtro." : !$("offline").hidden ? "Tus encomiendas aparecerán aquí cuando el servidor responda." : "Aún no tienes encomiendas. Crea la primera con el formulario."));
     return;
   }
   l.forEach((enc) => {
-    const row = el("article", "enc");
-    const ruta = el("div", "enc-ruta"); ruta.append(enc.ciudadOrigen + " ", el("span", "", "→"), " " + enc.ciudadDestino);
-    const side = el("div", "enc-side");
-    const badge = el("span", "badge badge-" + (enc.estado || "x"), ETIQUETA[enc.estado] || enc.estado || "—");
-    const btn = el("button", "btn ghost", "Ver detalle"); btn.type = "button"; btn.addEventListener("click", () => abrirDetalle(enc._id));
-    side.append(el("div", "enc-valor", fmt(enc.valor, enc.moneda)), badge, btn);
-    row.append(ruta, el("div", "enc-obs", enc.observaciones || "—"), side);
+    const row = el("article", "enc" + (enc.estado === "vencida" ? " enc-cancelada" : ""));
+    const main = el("button", "enc-main"); main.type = "button";
+    main.setAttribute("aria-label", `Ver detalle: ${enc.ciudadOrigen} a ${enc.ciudadDestino}`);
+    main.addEventListener("click", () => abrirDetalle(enc._id));
+    const ruta = el("div", "enc-ruta");
+    const punto = (ciudad) => { const d = el("div", "enc-punto"); d.append(el("span", "enc-ciudad", ciudad), el("span", "enc-pais", paisDe(ciudad) || "\u00a0")); return d; };
+    ruta.append(punto(enc.ciudadOrigen), el("span", "enc-linea"), punto(enc.ciudadDestino));
+    const pie = el("div", "enc-pie"); pie.append(el("span", "enc-obs", enc.observaciones || "Sin observaciones"), el("span", "enc-guia", guia(enc._id)));
+    main.append(ruta, pie);
+    const stub = el("div", "enc-stub");
+    stub.append(el("span", "enc-valor", fmt(enc.valor, enc.moneda)), el("span", "badge badge-" + (enc.estado || "x"), ETIQUETA[enc.estado] || enc.estado || "—"));
+    row.append(main, stub);
     cont.appendChild(row);
   });
 }
 $("filtros").addEventListener("click", (e) => { const b = e.target.closest("[data-f]"); if (b) { S.filtro = b.dataset.f; render(); } });
 $("buscar").addEventListener("input", (e) => { S.q = e.target.value; render(); });
 $("orden").addEventListener("change", (e) => { S.orden = e.target.value; render(); });
-$("refresh-btn").addEventListener("click", () => { if (!S.ciudades.length) cargarCiudades(); cargarEncomiendas(); });
+$("refresh-btn").addEventListener("click", () => { cargarCiudades(); cargarEncomiendas(); });
 
 // ---------- Exportar CSV ----------
 $("export-btn").addEventListener("click", () => {
@@ -288,7 +313,7 @@ function pintarDetalle() {
   const enc = S.lista.find((e) => e._id === S.detalleId);
   if (!enc) return;
   $("det-titulo").textContent = `${enc.ciudadOrigen} → ${enc.ciudadDestino}`;
-  $("det-meta").textContent = `${fmt(enc.valor, enc.moneda)} · ${enc.observaciones || "Sin observaciones"}`;
+  $("det-meta").textContent = `Guía ${guia(enc._id)}, ${fmt(enc.valor, enc.moneda)}. ${enc.observaciones || "Sin observaciones"}`;
   const tl = $("det-timeline"); tl.innerHTML = ""; tl.className = "timeline" + (enc.estado === "vencida" ? " cancelada" : "");
   const idx = FLUJO.indexOf(enc.estado);
   FLUJO.forEach((s, i) => tl.appendChild(el("li", i < idx ? "done" : i === idx ? "current" : "", ETIQUETA[s])));

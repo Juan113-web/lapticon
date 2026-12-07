@@ -14,6 +14,7 @@ Aplicación web para registrar, filtrar y seguir encomiendas entre ciudades. Int
 - **Modo oscuro** (automático o manual), diseño responsive y accesible (etiquetas, foco visible, `dialog` nativo, `aria-live`).
 - **Manejo de errores:** tiempo máximo de espera, aviso cuando el servidor gratuito despierta, sesión expirada y fallos de conexión.
 - **Modo demo** con datos simulados y avance de estados (`demo.js`).
+- **Ciudades de respaldo:** si el servidor no responde, los selects se llenan con ciudades de ejemplo y aparece un aviso con acceso directo al modo demo.
 
 ## Tecnologías
 HTML5, CSS3 (variables, grid, `color-mix`), JavaScript (fetch, async/await, AbortController, Blob), Firebase Auth (REST) y una API en Node alojada en Render.
